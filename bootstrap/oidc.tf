@@ -96,12 +96,18 @@ data "aws_iam_policy_document" "github_state_and_artifacts" {
       "ssm:PutParameter",
       "ssm:DeleteParameter",
       "ssm:AddTagsToResource",
-      "ssm:ListTagsForResource",
-      "ssm:DescribeParameters"
+      "ssm:ListTagsForResource"
     ]
     resources = [
       "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter/${var.project_prefix}/*"
     ]
+  }
+
+  statement {
+    sid       = "DescribeSSMParameters"
+    effect    = "Allow"
+    actions   = ["ssm:DescribeParameters"]
+    resources = ["*"]
   }
 }
 
@@ -157,6 +163,7 @@ data "aws_iam_policy_document" "github_workload_deploy" {
       "iam:DeleteRole",
       "iam:GetRole",
       "iam:UpdateRole",
+      "iam:UpdateAssumeRolePolicy",
       "iam:TagRole",
       "iam:UntagRole",
       "iam:ListRolePolicies",
@@ -173,6 +180,7 @@ data "aws_iam_policy_document" "github_workload_deploy" {
       "iam:RemoveRoleFromInstanceProfile",
       "iam:ListInstanceProfilesForRole",
       "iam:TagInstanceProfile",
+      "iam:UntagInstanceProfile",
       "iam:PassRole"
     ]
     resources = [
