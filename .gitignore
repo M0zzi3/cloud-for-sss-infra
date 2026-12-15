@@ -1,1 +1,22 @@
+#MacBook
 .DS_Store
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tflock
+crash.log
+crash.*.log
+*.tfvars
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Python / Ansible
+__pycache__/
+*.py[cod]
+.venv/
+*.retrytfplan
