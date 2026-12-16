@@ -170,7 +170,11 @@ jobs:
         run: |
           API_URL=$(terraform -chdir=terraform output -raw api_endpoint_url)
           ALB_DNS=$(terraform -chdir=terraform output -raw alb_dns_name)
-          APP_VER=$(terraform -chdir=terraform output -raw active_app_version)
+          APP_VER=$(aws ssm get-parameter \
+            --name "${{ vars.SSM_VERSION_PARAM }}" \
+            --region "${{ vars.AWS_REGION }}" \
+            --query "Parameter.Value" \
+            --output text)
           {
             echo "## Infrastructure Deployment Complete"
             echo "- **Infra Commit:** \`${GITHUB_SHA::7}\`"
