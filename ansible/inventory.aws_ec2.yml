@@ -1,0 +1,29 @@
+---
+plugin: amazon.aws.aws_ec2
+
+regions:
+  - eu-west-3
+
+filters:
+  tag:Project: cloud-for-sss
+  tag:Role: app-server
+  instance-state-name: running
+
+hostnames:
+  - instance-id
+
+keyed_groups:
+  - key: ec2_tags.Role | replace('-', '_')
+    prefix: role
+    separator: "_"
+
+compose:
+  ansible_connection: "'amazon.aws.aws_ssm'"
+  ansible_aws_ssm_region: "placement.region"
+  ansible_aws_ssm_instance_id: "instance_id"
+  ansible_aws_ssm_bucket_name: "lookup('env', 'ARTIFACTS_BUCKET') or ('cloud-for-sss-artifacts-' ~ owner_id)"
+  ansible_aws_ssm_s3_addressing_style: "'virtual'"
+  ansible_aws_ssm_bucket_sse_mode: "'AES256'"
+  aws_account_id: "owner_id"
+  aws_region: "placement.region"
+  project_prefix: "ec2_tags.Project | default('cloud-for-sss')"
