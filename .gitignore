@@ -1,4 +1,4 @@
-#MacBook
+# MacBook
 .DS_Store
 
 # Terraform
@@ -11,6 +11,8 @@ crash.log
 crash.*.log
 *.tfvars
 !*.tfvars.example
+backend.hcl
+!backend.hcl.example
 override.tf
 override.tf.json
 *_override.tf
