@@ -1,6 +1,7 @@
 ---
 - name: Configure Cloud for SSS Multi-AZ Web APP servers
   hosts: role_app_server
+  serial: 1
   become: true
   gather_facts: true
 
