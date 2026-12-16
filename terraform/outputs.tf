@@ -92,3 +92,18 @@ output "ec2_role_arn" {
   description = "ARN of the least-privilege IAM role for private APP EC2 instances"
   value       = aws_iam_role.ec2_app.arn
 }
+
+output "alb_dns_name" {
+  description = "Public DNS name of the Application Load Balancer"
+  value       = aws_lb.app.dns_name
+}
+
+output "alb_arn" {
+  description = "ARN of the Application Load Balancer"
+  value       = aws_lb.app.arn
+}
+
+output "target_group_arn" {
+  description = "ARN of the ALB Target Group for APP EC2 instances"
+  value       = aws_lb_target_group.app.arn
+}
