@@ -1,0 +1,15 @@
+# Documented Trivy IaC exclusions for intentional architectural & FinOps tradeoffs.
+# All other HIGH/CRITICAL checks (IMDSv2, EBS encryption, S3 Public Access Block,
+# TLS-only bucket policies, Security Group chaining, zero SSH, least-privilege IAM,
+# ALB invalid header dropping, DynamoDB SSE/PITR) remain strictly enforced.
+misconfigurations:
+  - id: AVD-AWS-0053
+    statement: "ALB is intentionally internet-facing to serve the public web application."
+  - id: AVD-AWS-0054
+    statement: "HTTP listener on port 80 is intentional; no paid custom Route 53 domain or ACM TLS certificate is provisioned in the educational sandbox."
+  - id: AVD-AWS-0107
+    statement: "Public HTTP (port 80) ingress on alb-sg is intentional for the internet-facing ALB; EC2 instances remain isolated behind alb-sg."
+  - id: AVD-AWS-0104
+    statement: "Private EC2 instances require outbound HTTPS (443) and HTTP (80) via NAT Gateway for AWS SSM endpoints, PyPI, and Ubuntu APT mirrors."
+  - id: AVD-AWS-0132
+    statement: "SSE-S3 (AES256) with Bucket Key is used instead of a paid customer-managed KMS CMK ($1/key/month + API charges) to protect the $100 FinOps credit budget."

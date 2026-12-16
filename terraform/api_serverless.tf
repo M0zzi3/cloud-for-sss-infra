@@ -43,6 +43,17 @@ resource "aws_lambda_function" "api" {
     AppVersion = local.app_version
   }
 
+  # Pipeline 2 (cloud-for-sss-app) owns application code/version rollouts after initial provisioning.
+  # Ignoring app-version fields prevents false-positive drift in Pipeline 3 while still detecting real infra drift.
+  lifecycle {
+    ignore_changes = [
+      s3_key,
+      environment[0].variables["APP_VERSION"],
+      tags["AppVersion"],
+      tags_all["AppVersion"],
+    ]
+  }
+
   depends_on = [
     aws_cloudwatch_log_group.api_lambda,
     aws_iam_role_policy.lambda_api,

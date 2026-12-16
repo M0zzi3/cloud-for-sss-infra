@@ -123,11 +123,10 @@ resource "aws_launch_template" "app" {
     resource_type = "instance"
 
     tags = {
-      Name       = "${var.project_prefix}-app-server"
-      Role       = "app-server"
-      AppVersion = local.app_version
-      Project    = var.project_prefix
-      ManagedBy  = "terraform"
+      Name      = "${var.project_prefix}-app-server"
+      Role      = "app-server"
+      Project   = var.project_prefix
+      ManagedBy = "terraform"
     }
   }
 
@@ -180,12 +179,6 @@ resource "aws_autoscaling_group" "app" {
   tag {
     key                 = "Role"
     value               = "app-server"
-    propagate_at_launch = true
-  }
-
-  tag {
-    key                 = "AppVersion"
-    value               = local.app_version
     propagate_at_launch = true
   }
 
