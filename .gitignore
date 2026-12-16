@@ -3,7 +3,6 @@
 
 # Terraform
 **/.terraform/*
-**/.build/*
 *.tfstate
 *.tfstate.*
 *.tflock

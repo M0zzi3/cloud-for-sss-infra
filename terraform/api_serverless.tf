@@ -1,68 +1,10 @@
 locals {
-  is_bootstrap_version = local.app_version == "bootstrap"
   lambda_function_name = "${var.project_prefix}-api"
   api_artifact_s3_key  = "releases/${local.app_version}/api.zip"
 }
 
 # ==============================================================================
-# 1. Fresh-Account Bootstrap Fallback Zip (Zero-Manual-Intervention Apply)
-# ==============================================================================
-data "archive_file" "api_bootstrap" {
-  type        = "zip"
-  output_path = "${path.module}/.build/api-bootstrap.zip"
-
-  source {
-    filename = "api/main.py"
-    content  = <<-EOF
-      import json
-      import os
-
-
-      def handler(event, context):
-          http_ctx = event.get("requestContext", {}).get("http", {})
-          method = http_ctx.get("method", "GET")
-          path = event.get("rawPath", http_ctx.get("path", "/"))
-          version = os.environ.get("APP_VERSION", "bootstrap")
-
-          if method == "GET" and path == "/health":
-              return {
-                  "statusCode": 200,
-                  "headers": {"content-type": "application/json"},
-                  "body": json.dumps(
-                      {
-                          "status": "ok",
-                          "service": "api",
-                          "version": version,
-                          "mode": "bootstrap",
-                      }
-                  ),
-              }
-
-          return {
-              "statusCode": 503,
-              "headers": {"content-type": "application/json"},
-              "body": json.dumps(
-                  {
-                      "detail": "Bootstrap placeholder active. Deploy cloud-for-sss-app to enable uploads.",
-                      "version": version,
-                  }
-              ),
-          }
-    EOF
-  }
-}
-
-resource "aws_s3_object" "api_bootstrap" {
-  count = local.is_bootstrap_version ? 1 : 0
-
-  bucket = local.artifacts_bucket_name
-  key    = "releases/bootstrap/api.zip"
-  source = data.archive_file.api_bootstrap.output_path
-  etag   = data.archive_file.api_bootstrap.output_md5
-}
-
-# ==============================================================================
-# 2. CloudWatch Log Groups (7-Day Retention for FinOps)
+# 1. CloudWatch Log Groups (7-Day Retention for FinOps)
 # ==============================================================================
 resource "aws_cloudwatch_log_group" "api_lambda" {
   name              = "/aws/lambda/${local.lambda_function_name}"
@@ -75,7 +17,7 @@ resource "aws_cloudwatch_log_group" "api_gw" {
 }
 
 # ==============================================================================
-# 3. Serverless Upload API Lambda Function (Python 3.12 + Mangum)
+# 2. Serverless Upload API Lambda Function (Python 3.12 + Mangum)
 # ==============================================================================
 resource "aws_lambda_function" "api" {
   function_name = local.lambda_function_name
@@ -86,9 +28,8 @@ resource "aws_lambda_function" "api" {
   timeout       = 30
   memory_size   = 256
 
-  s3_bucket        = local.artifacts_bucket_name
-  s3_key           = local.api_artifact_s3_key
-  source_code_hash = local.is_bootstrap_version ? data.archive_file.api_bootstrap.output_base64sha256 : null
+  s3_bucket = local.artifacts_bucket_name
+  s3_key    = local.api_artifact_s3_key
 
   environment {
     variables = {
@@ -105,12 +46,11 @@ resource "aws_lambda_function" "api" {
   depends_on = [
     aws_cloudwatch_log_group.api_lambda,
     aws_iam_role_policy.lambda_api,
-    aws_s3_object.api_bootstrap,
   ]
 }
 
 # ==============================================================================
-# 4. Amazon API Gateway HTTP API (v2)
+# 3. Amazon API Gateway HTTP API (v2)
 # ==============================================================================
 resource "aws_apigatewayv2_api" "http_api" {
   name          = "${var.project_prefix}-upload-api"
