@@ -1,0 +1,182 @@
+name: 'Pipeline 1 - Infra Deploy (Terraform + Ansible)'
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: cloud-for-sss-infra-prod
+  cancel-in-progress: false
+
+env:
+  TERRAFORM_VERSION: '1.17.3'
+
+jobs:
+  validate:
+    name: Validate Terraform & Ansible
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout infra repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -diff -recursive
+
+      - name: Terraform Init (backend disabled for validation)
+        run: terraform -chdir=terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform -chdir=terraform validate
+
+      - name: Setup Python for Ansible syntax check
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Ansible & AWS collection
+        run: |
+          pip install --quiet ansible-core boto3 botocore
+          ansible-galaxy collection install -r ansible/requirements.yml
+
+      - name: Ansible Playbook Syntax Check
+        working-directory: ansible
+        run: ansible-playbook -i "localhost," --syntax-check playbook.yml
+
+  deploy:
+    name: Apply Terraform & Configure EC2 via SSM Ansible
+    needs: validate
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout infra repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Resolve dynamic backend & artifact coordinates
+        id: coords
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          TFSTATE_BUCKET="${TFSTATE_BUCKET_VAR:-cloud-for-sss-tfstate-${ACCOUNT_ID}}"
+          ARTIFACTS_BUCKET="${ARTIFACTS_BUCKET_VAR:-cloud-for-sss-artifacts-${ACCOUNT_ID}}"
+          echo "tfstate_bucket=${TFSTATE_BUCKET}" >> "$GITHUB_OUTPUT"
+          echo "artifacts_bucket=${ARTIFACTS_BUCKET}" >> "$GITHUB_OUTPUT"
+        env:
+          TFSTATE_BUCKET_VAR: ${{ vars.TFSTATE_BUCKET }}
+          ARTIFACTS_BUCKET_VAR: ${{ vars.ARTIFACTS_BUCKET }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform Init (Remote S3 Backend + Native Lockfile)
+        run: |
+          terraform -chdir=terraform init \
+            -backend-config="bucket=${{ steps.coords.outputs.tfstate_bucket }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: Terraform Apply
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          terraform -chdir=terraform apply \
+            -auto-approve \
+            -var="aws_region=${{ vars.AWS_REGION }}" \
+            -var="infra_commit=${SHORT_SHA}"
+
+      - name: Wait for private APP EC2 instances to register Online in AWS SSM
+        run: |
+          echo "Waiting for running app-server instances to report PingStatus=Online in SSM..."
+          for attempt in $(seq 1 30); do
+            EXPECTED=$(aws ec2 describe-instances \
+              --region "${{ vars.AWS_REGION }}" \
+              --filters "Name=tag:Project,Values=cloud-for-sss" "Name=tag:Role,Values=app-server" "Name=instance-state-name,Values=running" \
+              --query "Reservations[].Instances[].InstanceId" \
+              --output text)
+
+            if [ -z "$EXPECTED" ]; then
+              echo "Attempt ${attempt}/30: no running app-server instances yet..."
+              sleep 10
+              continue
+            fi
+
+            ALL_ONLINE=true
+            for id in $EXPECTED; do
+              STATUS=$(aws ssm describe-instance-information \
+                --region "${{ vars.AWS_REGION }}" \
+                --filters "Key=InstanceIds,Values=${id}" \
+                --query "InstanceInformationList[0].PingStatus" \
+                --output text 2>/dev/null || echo "None")
+              echo "  Instance ${id}: SSM PingStatus=${STATUS}"
+              if [ "$STATUS" != "Online" ]; then
+                ALL_ONLINE=false
+              fi
+            done
+
+            if [ "$ALL_ONLINE" = true ]; then
+              echo "All APP instances are Online in SSM!"
+              exit 0
+            fi
+            sleep 10
+          done
+
+          echo "Timed out waiting for EC2 instances to become Online in SSM."
+          exit 1
+
+      - name: Install AWS Session Manager Plugin
+        run: |
+          curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o /tmp/session-manager-plugin.deb
+          sudo dpkg -i /tmp/session-manager-plugin.deb
+          rm -f /tmp/session-manager-plugin.deb
+          session-manager-plugin --version
+
+      - name: Setup Python & Ansible (AWS SSM)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Ansible, boto3, and amazon.aws collection
+        run: |
+          pip install --quiet ansible-core boto3 botocore
+          ansible-galaxy collection install -r ansible/requirements.yml
+
+      - name: Configure EC2 APP instances via Keyless Ansible (SSM)
+        working-directory: ansible
+        env:
+          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+          ARTIFACTS_BUCKET: ${{ steps.coords.outputs.artifacts_bucket }}
+        run: ansible-playbook -i inventory.aws_ec2.yml playbook.yml
+
+      - name: Publish deployment summary
+        run: |
+          API_URL=$(terraform -chdir=terraform output -raw api_endpoint_url)
+          ALB_DNS=$(terraform -chdir=terraform output -raw alb_dns_name)
+          APP_VER=$(terraform -chdir=terraform output -raw active_app_version)
+          {
+            echo "## Infrastructure Deployment Complete"
+            echo "- **Infra Commit:** \`${GITHUB_SHA::7}\`"
+            echo "- **Active App Version:** \`${APP_VER}\`"
+            echo "- **API Endpoint:** ${API_URL}"
+            echo "- **Web APP URL:** http://${ALB_DNS}/"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,82 @@
+name: "FinOps — Infra Destroy (Teardown)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type 'destroy' to tear down terraform/ resources (bootstrap/ stays intact)"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: cloud-for-sss-infra-prod
+  cancel-in-progress: false
+
+env:
+  TERRAFORM_VERSION: "1.17.3"
+
+jobs:
+  destroy:
+    name: Destroy Disposable Infrastructure (terraform/)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify confirmation input and branch
+        run: |
+          if [ "${{ github.event.inputs.confirm }}" != "destroy" ]; then
+            echo "Confirmation input must be exactly 'destroy'. Aborting."
+            exit 1
+          fi
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Infra Destroy must be run from the 'main' branch (required by OIDC trust policy). Aborting."
+            exit 1
+          fi
+
+      - name: Checkout infra repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Resolve dynamic backend state bucket
+        id: coords
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          TFSTATE_BUCKET="${TFSTATE_BUCKET_VAR:-cloud-for-sss-tfstate-${ACCOUNT_ID}}"
+          echo "tfstate_bucket=${TFSTATE_BUCKET}" >> "$GITHUB_OUTPUT"
+        env:
+          TFSTATE_BUCKET_VAR: ${{ vars.TFSTATE_BUCKET }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform Init (Remote S3 Backend + Native Lockfile)
+        run: |
+          terraform -chdir=terraform init \
+            -backend-config="bucket=${{ steps.coords.outputs.tfstate_bucket }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: Terraform Destroy (terraform/ only — bootstrap/ preserved)
+        run: |
+          terraform -chdir=terraform destroy \
+            -auto-approve \
+            -var="aws_region=${{ vars.AWS_REGION }}"
+
+      - name: Publish FinOps teardown summary
+        run: |
+          {
+            echo "## FinOps Teardown Complete"
+            echo "- All hourly-billed resources in \`terraform/\` (NAT Gateway, ALB, ASG EC2 instances) have been destroyed."
+            echo "- \`bootstrap/\` (S3 state bucket, artifacts bucket, SSM version pointer, GitHub OIDC role) remains intact at \$0/month idle."
+            echo "- Re-run **Pipeline 1 — Infra Deploy** whenever you are ready to spin the stack back up."
+          } >> "$GITHUB_STEP_SUMMARY"
