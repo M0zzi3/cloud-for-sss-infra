@@ -99,11 +99,9 @@ jobs:
 
       - name: Terraform Apply
         run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
           terraform -chdir=terraform apply \
             -auto-approve \
-            -var="aws_region=${{ vars.AWS_REGION }}" \
-            -var="infra_commit=${SHORT_SHA}"
+            -var="aws_region=${{ vars.AWS_REGION }}"
 
       - name: Wait for private APP EC2 instances to register Online in AWS SSM
         run: |
