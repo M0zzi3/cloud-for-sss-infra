@@ -32,7 +32,9 @@ data "aws_iam_policy_document" "github_oidc_trust" {
       variable = "token.actions.githubusercontent.com:sub"
       values = [
         "repo:${var.github_username}/${var.infra_repo_name}:ref:refs/heads/main",
-        "repo:${var.github_username}/${var.app_repo_name}:ref:refs/heads/main"
+        "repo:${var.github_username}@*/${var.infra_repo_name}@*:ref:refs/heads/main",
+        "repo:${var.github_username}/${var.app_repo_name}:ref:refs/heads/main",
+        "repo:${var.github_username}@*/${var.app_repo_name}@*:ref:refs/heads/main"
       ]
     }
   }
