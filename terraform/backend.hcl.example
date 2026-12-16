@@ -1,0 +1,3 @@
+# Copy this file to backend.hcl (gitignored) and fill in your bootstrap state bucket name.
+bucket = "cloud-for-sss-tfstate-<your-aws-account-id>"
+region = "eu-west-3"
