@@ -70,7 +70,7 @@ resource "aws_s3_bucket_policy" "tfstate" {
 }
 
 # ==============================================================================
-# 2. Versioned Application Artifacts Bucket (Links cloud-sss-app -> infra)
+# 2. Versioned Application Artifacts Bucket (Links cloud-for-sss-app -> infra)
 # ==============================================================================
 resource "aws_s3_bucket" "artifacts" {
   bucket = local.artifacts_bucket_name

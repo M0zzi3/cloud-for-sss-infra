@@ -2,7 +2,7 @@
 plugin: amazon.aws.aws_ec2
 
 regions:
-  - eu-west-3
+  - "{{ lookup('env', 'AWS_REGION') or lookup('env', 'AWS_DEFAULT_REGION') or 'eu-west-3' }}"
 
 filters:
   tag:Project: cloud-for-sss

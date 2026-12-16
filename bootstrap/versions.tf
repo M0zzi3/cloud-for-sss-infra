@@ -14,7 +14,7 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project   = "cloud-for-sss"
+      Project   = var.project_prefix
       ManagedBy = "terraform-bootstrap"
     }
   }

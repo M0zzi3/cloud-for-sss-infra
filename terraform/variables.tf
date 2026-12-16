@@ -16,12 +16,6 @@ variable "app_version" {
   default     = ""
 }
 
-variable "infra_commit" {
-  description = "Git commit SHA of the infrastructure repository applied to AWS (set by CI/CD)"
-  type        = string
-  default     = "local"
-}
-
 variable "enable_dynamodb_pitr" {
   description = "Enable Point-in-Time Recovery (PITR) on the DynamoDB metadata table"
   type        = bool

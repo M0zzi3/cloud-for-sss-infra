@@ -12,6 +12,7 @@ permissions:
 
 env:
   TERRAFORM_VERSION: "1.17.3"
+  TRIVY_VERSION: "v0.77.0"
 
 jobs:
   audit:
@@ -38,9 +39,9 @@ jobs:
           unzip -q /tmp/terraform.zip -d /usr/local/bin
           rm -f /tmp/terraform.zip
 
-          # Install Trivy IaC scanner
-          curl -fsSL "https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh" \
-            | sh -s -- -b /usr/local/bin
+          # Install pinned Trivy IaC scanner
+          curl -fsSL "https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh" \
+            | sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
 
           # Install AWS CLI v2
           curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
