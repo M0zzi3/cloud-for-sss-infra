@@ -1,0 +1,212 @@
+name: "Pipeline 3 — Drift & Security Audit (Docker Worker)"
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+env:
+  TERRAFORM_VERSION: "1.17.3"
+
+jobs:
+  audit:
+    name: Containerized Trivy Security Scan & Terraform Drift Detection
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+
+    steps:
+      - name: Install base container utilities (curl, ca-certificates, unzip, git)
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl unzip git
+
+      - name: Checkout infra repository
+        uses: actions/checkout@v4
+
+      - name: Install Terraform, Trivy, and AWS CLI v2 inside Docker worker
+        run: |
+          # Install Terraform (pinned to match prod/terraform.tfstate)
+          curl -fsSL "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" \
+            -o /tmp/terraform.zip
+          unzip -q /tmp/terraform.zip -d /usr/local/bin
+          rm -f /tmp/terraform.zip
+
+          # Install Trivy IaC scanner
+          curl -fsSL "https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh" \
+            | sh -s -- -b /usr/local/bin
+
+          # Install AWS CLI v2
+          curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
+            -o /tmp/awscliv2.zip
+          unzip -q /tmp/awscliv2.zip -d /tmp
+          /tmp/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
+          rm -rf /tmp/awscliv2.zip /tmp/aws
+
+          echo "=== Container Worker Toolchain ==="
+          terraform version
+          trivy --version
+          aws --version
+
+      - name: Run Trivy IaC Security Scan (HIGH & CRITICAL)
+        id: trivy
+        shell: bash
+        run: |
+          set +e
+          trivy config \
+            --ignorefile ./terraform/.trivyignore.yaml \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --no-progress \
+            ./terraform 2>&1 | tee /tmp/trivy-report.txt
+          TRIVY_EXIT=${PIPESTATUS[0]}
+          set -e
+          echo "exit_code=${TRIVY_EXIT}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Resolve dynamic backend state bucket
+        id: coords
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          TFSTATE_BUCKET="${TFSTATE_BUCKET_VAR:-cloud-for-sss-tfstate-${ACCOUNT_ID}}"
+          echo "tfstate_bucket=${TFSTATE_BUCKET}" >> "$GITHUB_OUTPUT"
+        env:
+          TFSTATE_BUCKET_VAR: ${{ vars.TFSTATE_BUCKET }}
+
+      - name: Terraform Init (Remote S3 Backend)
+        run: |
+          terraform -chdir=terraform init -input=false \
+            -backend-config="bucket=${{ steps.coords.outputs.tfstate_bucket }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: Run Terraform Drift Detection (-detailed-exitcode -lock=false)
+        id: drift
+        shell: bash
+        run: |
+          set +e
+          terraform -chdir=terraform plan \
+            -detailed-exitcode \
+            -lock=false \
+            -no-color \
+            -input=false \
+            -var="aws_region=${{ vars.AWS_REGION }}" 2>&1 | tee /tmp/drift-report.txt
+          PLAN_EXIT=${PIPESTATUS[0]}
+          set -e
+          echo "exit_code=${PLAN_EXIT}" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update GitHub Issues on Security or Drift findings
+        if: steps.trivy.outputs.exit_code != '0' || steps.drift.outputs.exit_code != '0'
+        uses: actions/github-script@v7
+        env:
+          TRIVY_EXIT: ${{ steps.trivy.outputs.exit_code }}
+          DRIFT_EXIT: ${{ steps.drift.outputs.exit_code }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const timestamp = new Date().toISOString();
+
+            async function ensureLabel(name, color, description) {
+              try {
+                await github.rest.issues.createLabel({ owner, repo, name, color, description });
+              } catch (err) {
+                if (err.status !== 422) throw err;
+              }
+            }
+
+            async function reportIssue(label, color, description, title, body) {
+              await ensureLabel(label, color, description);
+              const openIssues = await github.rest.issues.listForRepo({
+                owner,
+                repo,
+                state: 'open',
+                labels: label,
+                per_page: 10,
+              });
+
+              if (openIssues.data.length > 0) {
+                const existing = openIssues.data[0];
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: existing.number,
+                  body,
+                });
+                core.info(`Updated existing issue #${existing.number} (${label})`);
+              } else {
+                const created = await github.rest.issues.create({
+                  owner,
+                  repo,
+                  title,
+                  body,
+                  labels: [label],
+                });
+                core.info(`Created new issue #${created.data.number} (${label})`);
+              }
+            }
+
+            function readTruncated(filePath, maxChars = 45000) {
+              if (!fs.existsSync(filePath)) return '(no output captured)';
+              const content = fs.readFileSync(filePath, 'utf8');
+              return content.length > maxChars
+                ? content.slice(0, maxChars) + '\n... [truncated]'
+                : content;
+            }
+
+            if (process.env.TRIVY_EXIT !== '0') {
+              const report = readTruncated('/tmp/trivy-report.txt');
+              await reportIssue(
+                'security-alert',
+                'd73a4a',
+                'Automated Trivy IaC security finding (HIGH/CRITICAL)',
+                '[Security Alert] Trivy detected HIGH/CRITICAL IaC findings in terraform/',
+                `### Trivy IaC Security Scan Failed\n- **Detected at:** \`${timestamp}\`\n- **Workflow Run:** ${runUrl}\n- **Exit Code:** \`${process.env.TRIVY_EXIT}\`\n\n\`\`\`text\n${report}\n\`\`\``
+              );
+            }
+
+            if (process.env.DRIFT_EXIT !== '0') {
+              const report = readTruncated('/tmp/drift-report.txt');
+              const isDrift = process.env.DRIFT_EXIT === '2';
+              const heading = isDrift
+                ? 'Infrastructure Drift Detected (`terraform plan` exit code 2)'
+                : `Terraform Drift Check Errored (exit code ${process.env.DRIFT_EXIT})`;
+              await reportIssue(
+                'drift-alert',
+                'fbca04',
+                'Out-of-band AWS infrastructure drift detected by Pipeline 3',
+                isDrift
+                  ? '[Drift Alert] Out-of-band AWS infrastructure drift detected'
+                  : '[Drift Alert] Terraform drift check encountered an error',
+                `### ${heading}\n- **Detected at:** \`${timestamp}\`\n- **Workflow Run:** ${runUrl}\n- **Exit Code:** \`${process.env.DRIFT_EXIT}\`\n\n\`\`\`hcl\n${report}\n\`\`\``
+              );
+            }
+
+      - name: Publish audit summary & enforce exit gate
+        run: |
+          TRIVY_EXIT="${{ steps.trivy.outputs.exit_code }}"
+          DRIFT_EXIT="${{ steps.drift.outputs.exit_code }}"
+
+          {
+            echo "## Pipeline 3 — Containerized Drift & Security Audit"
+            echo "| Check | Exit Code | Status |"
+            echo "| :--- | :---: | :--- |"
+            echo "| **Trivy IaC Scan (HIGH/CRITICAL)** | \`${TRIVY_EXIT}\` | $([ "${TRIVY_EXIT}" = "0" ] && echo "Clean" || echo "Security Alert opened") |"
+            echo "| **Terraform Drift Detection** | \`${DRIFT_EXIT}\` | $([ "${DRIFT_EXIT}" = "0" ] && echo "Clean (no drift)" || echo "Drift Alert opened") |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${TRIVY_EXIT}" != "0" ] || [ "${DRIFT_EXIT}" != "0" ]; then
+            echo "Audit detected security findings (trivy=${TRIVY_EXIT}) or drift (drift=${DRIFT_EXIT}). See GitHub Issues."
+            exit 1
+          fi
