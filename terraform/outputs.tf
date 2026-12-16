@@ -6,7 +6,6 @@ output "aws_account_id" {
 output "active_app_version" {
   description = "Active application release version resolved from SSM or var.app_version"
   value       = local.app_version
-  sensitive   = true
 }
 
 output "uploads_bucket_name" {
@@ -67,4 +66,29 @@ output "alb_security_group_id" {
 output "app_ec2_security_group_id" {
   description = "Security Group ID for private APP EC2 instances"
   value       = aws_security_group.app_ec2.id
+}
+
+output "api_endpoint_url" {
+  description = "Public base URL of the API Gateway HTTP API"
+  value       = aws_apigatewayv2_api.http_api.api_endpoint
+}
+
+output "lambda_function_name" {
+  description = "Name of the Serverless Upload API Lambda function"
+  value       = aws_lambda_function.api.function_name
+}
+
+output "lambda_role_arn" {
+  description = "ARN of the least-privilege IAM execution role for the Upload API Lambda"
+  value       = aws_iam_role.lambda_api.arn
+}
+
+output "ec2_instance_profile_name" {
+  description = "Name of the IAM Instance Profile for private APP EC2 instances"
+  value       = aws_iam_instance_profile.ec2_app.name
+}
+
+output "ec2_role_arn" {
+  description = "ARN of the least-privilege IAM role for private APP EC2 instances"
+  value       = aws_iam_role.ec2_app.arn
 }
