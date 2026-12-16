@@ -1,0 +1,16 @@
+---
+webapp_prefix: "{{ project_prefix | default('cloud-for-sss') }}"
+webapp_region: "{{ aws_region | default('eu-west-3') }}"
+webapp_account_id: "{{ aws_account_id }}"
+
+webapp_artifacts_bucket: "{{ webapp_prefix }}-artifacts-{{ webapp_account_id }}"
+webapp_uploads_bucket: "{{ webapp_prefix }}-uploads-{{ webapp_account_id }}"
+webapp_ddb_table: "{{ webapp_prefix }}-files"
+webapp_ssm_version_param: "/{{ webapp_prefix }}/active-app-version"
+
+webapp_dir: "/opt/{{ webapp_prefix }}-app"
+webapp_service_name: "{{ webapp_prefix }}-app"
+webapp_user: "www-data"
+webapp_group: "www-data"
+webapp_bind_host: "127.0.0.1"
+webapp_bind_port: 8000

@@ -1,0 +1,176 @@
+---
+- name: Install required OS packages (Nginx, Python venv/pip, boto3)
+  ansible.builtin.apt:
+    name:
+      - nginx
+      - python3-venv
+      - python3-pip
+      - python3-boto3
+      - curl
+      - tar
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure application base and releases directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ webapp_group }}"
+    mode: "0755"
+  loop:
+    - "{{ webapp_dir }}"
+    - "{{ webapp_dir }}/releases"
+
+- name: Query active application release version from AWS SSM Parameter Store
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - >-
+        import boto3;
+        print(boto3.client("ssm", region_name="{{ webapp_region }}")
+        .get_parameter(Name="{{ webapp_ssm_version_param }}")["Parameter"]["Value"])
+  register: webapp_ssm_version
+  changed_when: false
+
+- name: Set active release facts
+  ansible.builtin.set_fact:
+    webapp_active_version: "{{ webapp_ssm_version.stdout | trim }}"
+    webapp_release_dir: "{{ webapp_dir }}/releases/{{ webapp_ssm_version.stdout | trim }}"
+
+- name: Check whether active release is already deployed
+  ansible.builtin.stat:
+    path: "{{ webapp_release_dir }}/.deployed"
+  register: webapp_release_marker
+
+- name: Download and unpack application artifact from S3 when release is new
+  when: not webapp_release_marker.stat.exists
+  block:
+    - name: Create versioned release directory
+      ansible.builtin.file:
+        path: "{{ webapp_release_dir }}"
+        state: directory
+        owner: root
+        group: "{{ webapp_group }}"
+        mode: "0755"
+
+    - name: Download app.tar.gz from private S3 artifacts bucket
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - >-
+            import boto3;
+            boto3.client("s3", region_name="{{ webapp_region }}")
+            .download_file(
+              "{{ webapp_artifacts_bucket }}",
+              "releases/{{ webapp_active_version }}/app.tar.gz",
+              "/tmp/app-{{ webapp_active_version }}.tar.gz"
+            )
+      changed_when: true
+
+    - name: Extract app.tar.gz into versioned release directory
+      ansible.builtin.unarchive:
+        src: "/tmp/app-{{ webapp_active_version }}.tar.gz"
+        dest: "{{ webapp_release_dir }}"
+        remote_src: true
+        owner: root
+        group: "{{ webapp_group }}"
+
+    - name: Remove temporary release tarball
+      ansible.builtin.file:
+        path: "/tmp/app-{{ webapp_active_version }}.tar.gz"
+        state: absent
+
+    - name: Record deployed release marker for idempotency
+      ansible.builtin.copy:
+        content: "{{ webapp_active_version }}\n"
+        dest: "{{ webapp_release_dir }}/.deployed"
+        owner: root
+        group: "{{ webapp_group }}"
+        mode: "0644"
+
+- name: Point current symlink to active release directory
+  ansible.builtin.file:
+    src: "{{ webapp_release_dir }}"
+    dest: "{{ webapp_dir }}/current"
+    state: link
+    force: true
+  notify: Restart cloud-for-sss-app
+
+- name: Create Python virtual environment and install APP dependencies
+  ansible.builtin.pip:
+    requirements: "{{ webapp_dir }}/current/app/requirements.txt"
+    virtualenv: "{{ webapp_dir }}/.venv"
+    virtualenv_command: "python3 -m venv"
+    state: present
+  notify: Restart cloud-for-sss-app
+
+- name: Render systemd service unit for FastAPI Uvicorn server
+  ansible.builtin.template:
+    src: cloud-for-sss-app.service.j2
+    dest: "/etc/systemd/system/{{ webapp_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd and restart cloud-for-sss-app
+
+- name: Ensure FastAPI systemd service is enabled and running
+  ansible.builtin.systemd_service:
+    name: "{{ webapp_service_name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Remove default Nginx site symlink
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Render Nginx reverse proxy configuration
+  ansible.builtin.template:
+    src: nginx-app.conf.j2
+    dest: "/etc/nginx/sites-available/{{ webapp_service_name }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Enable Nginx reverse proxy site
+  ansible.builtin.file:
+    src: "/etc/nginx/sites-available/{{ webapp_service_name }}.conf"
+    dest: "/etc/nginx/sites-enabled/{{ webapp_service_name }}.conf"
+    state: link
+  notify: Reload nginx
+
+- name: Ensure Nginx service is enabled and running
+  ansible.builtin.systemd_service:
+    name: nginx
+    enabled: true
+    state: started
+
+- name: Flush handlers before verifying live HTTP health endpoint
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify local Nginx -> Uvicorn /health endpoint returns 200 OK
+  ansible.builtin.uri:
+    url: "http://127.0.0.1/health"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: webapp_health
+  retries: 10
+  delay: 2
+  until: webapp_health.status == 200
+  changed_when: false
+
+- name: Assert /health payload reports ok status for app service
+  ansible.builtin.assert:
+    that:
+      - webapp_health.json.status == "ok"
+      - webapp_health.json.service == "app"
+    fail_msg: "Unexpected /health response: {{ webapp_health.content }}"
+    quiet: true
