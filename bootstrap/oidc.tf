@@ -120,7 +120,7 @@ resource "aws_iam_role_policy" "github_state_and_artifacts" {
 }
 
 # ==============================================================================
-# 4. Permissions for Provisioning Infra (Phase 4), Ansible SSM (Phase 5) & App Rollouts (Phase 3)
+# 4. Permissions for Provisioning Infra, Keyless Ansible SSM & App Rollouts
 # ==============================================================================
 data "aws_iam_policy_document" "github_workload_deploy" {
   statement {
@@ -186,8 +186,9 @@ data "aws_iam_policy_document" "github_workload_deploy" {
       "iam:PassRole"
     ]
     resources = [
-      "arn:aws:iam::${local.account_id}:role/${var.project_prefix}-*",
-      "arn:aws:iam::${local.account_id}:instance-profile/${var.project_prefix}-*"
+      "arn:aws:iam::${local.account_id}:role/${var.project_prefix}-lambda-api-role",
+      "arn:aws:iam::${local.account_id}:role/${var.project_prefix}-ec2-app-role",
+      "arn:aws:iam::${local.account_id}:instance-profile/${var.project_prefix}-ec2-app-profile"
     ]
   }
 
