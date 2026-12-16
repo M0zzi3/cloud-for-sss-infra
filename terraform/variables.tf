@@ -51,3 +51,44 @@ variable "private_subnet_cidrs" {
   type        = list(string)
   default     = ["10.0.11.0/24", "10.0.12.0/24"]
 }
+
+variable "app_instance_type" {
+  description = "EC2 instance type for the private APP Auto Scaling Group"
+  type        = string
+  default     = "t3.micro"
+}
+
+variable "asg_min_size" {
+  description = "Minimum number of EC2 instances in the Multi-AZ APP Auto Scaling Group"
+  type        = number
+  default     = 2
+}
+
+variable "asg_desired_capacity" {
+  description = "Desired number of EC2 instances in the Multi-AZ APP Auto Scaling Group"
+  type        = number
+  default     = 2
+}
+
+variable "asg_max_size" {
+  description = "Maximum number of EC2 instances in the Multi-AZ APP Auto Scaling Group"
+  type        = number
+  default     = 3
+}
+
+variable "asg_health_check_type" {
+  description = "ASG health check type (EC2 until Ansible configures /health, or ELB for ALB-driven replacement)"
+  type        = string
+  default     = "EC2"
+
+  validation {
+    condition     = contains(["EC2", "ELB"], var.asg_health_check_type)
+    error_message = "asg_health_check_type must be either \"EC2\" or \"ELB\"."
+  }
+}
+
+variable "asg_cpu_target_value" {
+  description = "Average CPU utilization percentage target for ASG target-tracking scaling"
+  type        = number
+  default     = 60
+}
