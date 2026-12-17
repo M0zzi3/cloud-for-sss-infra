@@ -146,6 +146,13 @@ data "aws_iam_policy_document" "github_workload_deploy" {
   }
 
   statement {
+    sid       = "AllowSSMOpenDataChannel"
+    effect    = "Allow"
+    actions   = ["ssmmessages:OpenDataChannel"]
+    resources = ["arn:aws:ssm:${var.aws_region}:${local.account_id}:session/*"]
+  }
+
+  statement {
     sid    = "ManageUploadsS3Bucket"
     effect = "Allow"
     actions = [
